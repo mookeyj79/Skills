@@ -43,10 +43,10 @@ Run `wait-ci.sh <n>` from this skill's folder, in the repo, as one Bash call wit
 
 Every run gets a **budget**: twice the median of its workflow's recent successful runs, ten minutes at least. Exits:
 
-- **0** green.
+- **0** green, naming the commit it judged.
 - **1** red, with the failing checks listed.
 - **2** the commit isn't a full sha it can resolve: `gh run list --commit` matches only full shas, so a short one waits forever.
-- **3** no run started for the commit in two minutes: read the workflows' `on:` triggers, since a path filter that skips the commit counts as no CI.
+- **3** nothing to judge the commit by, which is never green. The output says which: no run started in two minutes (read the workflows' `on:` triggers, since a path filter that skips the commit counts as no CI), no checks listed, or the PR's head is another commit (something was pushed since: wait on that).
 - **4** **stalled**: a run passed its budget. Tell the user at once what the report lists (run, minutes, budget, each unfinished job and its step). A job marked `stuck` finished every step but GitHub never closed it: `gh run cancel <run>`, then `gh run rerun <run>`, and wait again. A job still on a step is slow, not stuck: say so, and wait again only if the user agrees.
 
 Done when every check has finished. **Green** means all passed. **Red** means anything failed: get the failing lines with `gh run view --job <id> --log-failed`, then fix the problem and go back to step 1, or stop and report it. Never merge red. A cancelled or skipped-by-hand check is not green: rerun it (`gh run rerun <id>`).
@@ -55,7 +55,7 @@ Done when every check has finished. **Green** means all passed. **Red** means an
 
 If a workflow on the default branch deploys to GitHub Pages (`actions/deploy-pages`), check that Pages is on (`gh api repos/<owner>/<repo>/pages`). On a 404, ask the user to turn it on before merging.
 
-`gh pr merge <n> --squash --delete-branch`, or the method the repo history uses if squash isn't allowed (`gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`).
+`gh pr merge <n> --squash --delete-branch --match-head-commit <sha>`, with the sha `wait-ci.sh` reported green (without CI, the commit you pushed) so nothing newer slips in, or the method the repo history uses if squash isn't allowed (`gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`).
 
 If auto mode's safety check refuses the merge, stop. Tell the user the PR is green and waiting, and that they can approve the exact command with `/permissions` or merge it themselves.
 

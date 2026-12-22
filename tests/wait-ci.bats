@@ -6,7 +6,9 @@ setup() {
     fake="$BATS_TEST_TMPDIR/fake"
     mkdir -p "$fake/bin"
     # A fake gh: `run list --workflow` reads history.json, `run list` runs.json,
-    # `run view` view.json; -q filters them with jq, as gh does.
+    # `run view` view.json, `api` (the branch on GitHub) ref.json; -q filters them with jq, as
+    # gh does. A file named <file>.next replaces <file> once <file> has been read: what GitHub
+    # shows after it catches up with a push.
     cat > "$fake/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 src=""; q="."
@@ -14,15 +16,21 @@ case "$1 $2" in
     "run list") src=runs.json; [[ " $* " == *" --workflow "* ]] && src=history.json ;;
     "run view") src=view.json ;;
     "pr view") [ -f "$FAKE_GH/pr.json" ] || exit 1; src=pr.json ;;
-    "pr checks") [[ " $* " == *" --watch "* ]] || cat "$FAKE_GH/checks.txt"; exit 0 ;;
+    "pr checks")
+        [[ " $* " == *" --watch "* ]] && exit 0
+        cat "$FAKE_GH/checks.txt"
+        [ ! -f "$FAKE_GH/checks.txt.next" ] || mv "$FAKE_GH/checks.txt.next" "$FAKE_GH/checks.txt"
+        exit 0 ;;
+    "api repos/me/fork/git/ref/heads/topic") [ -f "$FAKE_GH/ref.json" ] || exit 1; src=ref.json ;;
     "repo view") echo owner/this-repo; exit 0 ;;
     *) echo "fake gh: unsupported $*" >&2; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do [ "$1" = "-q" ] && q="$2"; shift; done
 jq -r "$q" "$FAKE_GH/$src"
+[ ! -f "$FAKE_GH/$src.next" ] || mv "$FAKE_GH/$src.next" "$FAKE_GH/$src"
 EOF
     chmod +x "$fake/bin/gh"
-    export FAKE_GH="$fake" PATH="$fake/bin:$PATH" WAIT_CI_POLL=0 WAIT_CI_MIN_BUDGET=600
+    export FAKE_GH="$fake" PATH="$fake/bin:$PATH" WAIT_CI_POLL=0 WAIT_CI_SETTLE_POLL=0 WAIT_CI_MIN_BUDGET=600
     sha=0123456789abcdef0123456789abcdef01234567
     echo '[]' > "$fake/history.json"
     echo '{"jobs": []}' > "$fake/view.json"
@@ -38,6 +46,13 @@ run_is() {
         "$1" "$2" "$(ago "$3")" > "$fake/runs.json"
 }
 
+# pr.json for a PR from me/fork's branch topic: pr_head <sha> [file]
+pr_head() {
+    printf '{"headRefOid": "%s", "headRefName": "topic", "headRepository": {"name": "fork"}, "headRepositoryOwner": {"login": "me"}}\n' \
+        "$1" > "$fake/${2:-pr.json}"
+}
+old=fedcba9876543210fedcba9876543210fedcba98
+
 @test "PR mode: waits on the PR's head commit, not local HEAD" {
     printf '{"headRefOid": "%s"}\n' "$sha" > "$fake/pr.json"
     run_is completed success 30
@@ -50,6 +65,61 @@ run_is() {
     run "$REPO_ROOT/skills/land/wait-ci.sh" 12
     [ "$status" -eq 2 ]
     [[ "$output" == *"no PR #12 in this repo (owner/this-repo)"* ]]
+}
+
+@test "PR mode: right after a push, waits on the pushed commit, not the PR's previous head" {
+    pr_head "$old"
+    pr_head "$sha" pr.json.next
+    printf '{"object": {"sha": "%s"}}\n' "$sha" > "$fake/ref.json"
+    run_is completed success 30
+    printf 'check\tpass\n' > "$fake/checks.txt"
+    run "$REPO_ROOT/skills/land/wait-ci.sh" 12
+    [ "$status" -eq 0 ]
+    [ "$output" = "Green: 1 check(s) passed or skipped on $sha." ]
+}
+
+@test "PR mode: checks of another commit are never green" {
+    pr_head "$old"
+    run_is completed success 30
+    printf 'check\tpass\n' > "$fake/checks.txt"
+    run "$REPO_ROOT/skills/land/wait-ci.sh" 12 "$sha"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"PR #12's head is $old, not $sha"* ]]
+}
+
+@test "PR mode: a push while the checks are read is not green" {
+    pr_head "$sha"
+    pr_head "$old" pr.json.next
+    run_is completed success 30
+    printf 'check\tpass\n' > "$fake/checks.txt"
+    run "$REPO_ROOT/skills/land/wait-ci.sh" 12 "$sha"
+    [ "$status" -eq 3 ]
+}
+
+@test "PR mode: waits for checks that aren't listed yet" {
+    pr_head "$sha"
+    run_is completed success 30
+    : > "$fake/checks.txt"
+    printf 'check\tpass\n' > "$fake/checks.txt.next"
+    run "$REPO_ROOT/skills/land/wait-ci.sh" 12
+    [ "$status" -eq 0 ]
+    [[ "$output" == "Green: 1 check(s)"* ]]
+}
+
+@test "PR mode: no checks at all is not green" {
+    pr_head "$sha"
+    run_is completed success 30
+    : > "$fake/checks.txt"
+    run "$REPO_ROOT/skills/land/wait-ci.sh" 12
+    [ "$status" -eq 3 ]
+    [[ "$output" != *Green* ]]
+}
+
+@test "commit mode: runs that can't be read back are not green" {
+    run_is completed success 60
+    echo '[]' > "$fake/runs.json.next"
+    run "$REPO_ROOT/skills/land/wait-ci.sh" --commit "$sha"
+    [ "$status" -eq 3 ]
 }
 
 @test "refuses a short sha" {
