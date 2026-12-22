@@ -1,0 +1,7 @@
+{
+  "name": "mookey",
+  "description": "Land a change, and clean up git, files, docs and READMEs.",
+  "author": { "name": "mookeyj79" },
+  "repository": "https://github.com/mookeyj79/Skills",
+  "license": "MIT"
+}

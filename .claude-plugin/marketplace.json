@@ -1,0 +1,12 @@
+{
+  "name": "mookeyj79",
+  "description": "Skills for coding agents: landing changes, and tidying git, files and docs.",
+  "owner": { "name": "mookeyj79" },
+  "plugins": [
+    {
+      "name": "mookey",
+      "source": "./",
+      "description": "Land a change, and clean up git, files, docs and READMEs."
+    }
+  ]
+}

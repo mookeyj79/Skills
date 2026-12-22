@@ -1,0 +1,5 @@
+* text=auto
+# Scripts run on Linux and macOS, so they stay LF on Windows checkouts too.
+*.sh text eol=lf
+*.bats text eol=lf
+.githooks/* text eol=lf
